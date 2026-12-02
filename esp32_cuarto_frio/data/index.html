@@ -3,119 +3,113 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Monitor Cuarto Frío - ESP32</title>
-  <link rel="stylesheet" href="styles.css">
+  <title>Monitor Cuarto Frío — ESP32</title>
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="container">
-    <header>
-      <h1>Sistema Empotrado: Cuarto Frío</h1>
-      <div class="timestamp">Último sensado: <span id="fecha_hora">--</span></div>
-    </header>
+  <header>
+    <h1>Sistema de Monitoreo y Control — Cuarto Frío</h1>
+    <p id="estado-conexion" class="badge badge-ok">Conectado al ESP32</p>
+  </header>
 
-    <div class="grid">
-      <!-- Lectura de Sensores -->
-      <div class="card">
-        <h2>Sensores (Última Lectura)</h2>
-        <div class="item">
-          <span>Temperatura:</span>
-          <strong id="temperatura">-- °C</strong>
+  <main>
+    <section class="card">
+      <h2>Telemetría en Tiempo Real</h2>
+      <p class="timestamp">Última lectura: <strong id="fecha-hora">--</strong></p>
+
+      <div class="grid-sensores">
+        <div class="metrica">
+          <span class="label">Temperatura (DHT11)</span>
+          <span class="valor" id="temperatura">-- °C</span>
         </div>
-        <div class="item">
-          <span>Nivel Luz (LDR):</span>
-          <strong id="lectura_ldr">--</strong>
+        <div class="metrica">
+          <span class="label">Nivel Luz (LDR)</span>
+          <span class="valor" id="ldr">--</span>
         </div>
-        <div class="item">
-          <span>Estado Puerta:</span>
-          <span id="puerta" class="badge badge-on">--</span>
+        <div class="metrica">
+          <span class="label">Puerta</span>
+          <span class="valor" id="puerta">--</span>
         </div>
-        <div class="item">
-          <span>Sensor Movimiento (PIR):</span>
-          <span id="movimiento" class="badge badge-off">--</span>
+        <div class="metrica">
+          <span class="label">Movimiento (PIR)</span>
+          <span class="valor" id="movimiento">--</span>
         </div>
       </div>
 
-      <!-- Estado de Actuadores -->
-      <div class="card">
-        <h2>Actuadores en Operación</h2>
-        <div class="item">
-          <span>Ventilador (5V):</span>
-          <span id="ventilador" class="badge badge-off">--</span>
+      <div class="grid-actuadores">
+        <div class="actuador" id="box-fan">
+          <span>Ventilador (IN1)</span>
+          <strong id="ventilador">OFF</strong>
         </div>
-        <div class="item">
-          <span>Luz Interior (Relé):</span>
-          <span id="luz" class="badge badge-off">--</span>
-        </div>
-        <div class="item">
-          <span>Display Local:</span>
-          <span class="badge badge-on">LCD 16x2 ACTIVO</span>
+        <div class="actuador" id="box-luz">
+          <span>Luz Interior (IN2)</span>
+          <strong id="luz">OFF</strong>
         </div>
       </div>
+    </section>
 
-      <!-- Parámetros Configurables -->
-      <div class="card">
-        <h2>Parámetros Configurables</h2>
-        <form id="formConfig">
-          <div class="form-group">
-            <label for="temp_objetivo">Temperatura Objetivo (°C):</label>
-            <input type="number" step="0.5" id="temp_objetivo" required>
-          </div>
-          <div class="form-group">
-            <label for="umbral_luz_puerta">Umbral Luz Puerta (0 - 4095):</label>
-            <input type="number" min="0" max="4095" id="umbral_luz_puerta" required>
-          </div>
-          <div class="form-group">
-            <label for="tiempo_luz_seg">Tiempo Apagado Luz (seg):</label>
-            <input type="number" min="1" max="600" id="tiempo_luz_seg" required>
-          </div>
-          <button type="submit">Actualizar Parámetros</button>
-          <div id="msg"></div>
-        </form>
-      </div>
-    </div>
-  </div>
+    <section class="card">
+      <h2>Parámetros de Control</h2>
+      <form id="form-config">
+        <div class="campo">
+          <label for="temp_objetivo">Temperatura objetivo (°C):</label>
+          <input type="number" step="0.5" id="temp_objetivo" name="temp_objetivo" required>
+        </div>
+        <div class="campo">
+          <label for="umbral_luz_puerta">Umbral luz puerta abierta (0–4095):</label>
+          <input type="number" min="0" max="4095" id="umbral_luz_puerta" name="umbral_luz_puerta" required>
+        </div>
+        <div class="campo">
+          <label for="tiempo_luz_seg">Tiempo apagado de luz sin movimiento (seg):</label>
+          <input type="number" min="1" max="3600" id="tiempo_luz_seg" name="tiempo_luz_seg" required>
+        </div>
+        <button type="submit">Aplicar Configuración</button>
+      </form>
+      <p id="mensaje-form" class="mensaje"></p>
+    </section>
+  </main>
 
   <script>
-    let camposCargados = false;
+    let formularioInicializado = false;
 
-    async function cargarEstado() {
+    async function actualizarEstado() {
+      const badge = document.getElementById('estado-conexion');
       try {
-        const res = await fetch('/api/estado');
-        const data = await res.json();
+        const resp = await fetch('/api/estado');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
 
-        document.getElementById('fecha_hora').textContent = data.fecha_hora;
+        badge.textContent = 'Conectado al ESP32';
+        badge.className = 'badge badge-ok';
+
+        document.getElementById('fecha-hora').textContent = data.fecha_hora;
         document.getElementById('temperatura').textContent = data.sensores.temperatura.toFixed(1) + ' °C';
-        document.getElementById('lectura_ldr').textContent = data.sensores.lectura_ldr;
+        document.getElementById('ldr').textContent = data.sensores.lectura_ldr;
+        document.getElementById('puerta').textContent = data.sensores.puerta_abierta ? 'ABIERTA' : 'CERRADA';
+        document.getElementById('movimiento').textContent = data.sensores.movimiento ? 'DETECTADO' : 'SIN MOVIMIENTO';
 
-        const elPuerta = document.getElementById('puerta');
-        elPuerta.textContent = data.sensores.puerta_abierta ? 'ABIERTA' : 'CERRADA';
-        elPuerta.className = 'badge ' + (data.sensores.puerta_abierta ? 'badge-alert' : 'badge-on');
+        const fanOn = data.actuadores.ventilador;
+        const luzOn = data.actuadores.luz;
+        document.getElementById('ventilador').textContent = fanOn ? 'ENCENDIDO' : 'APAGADO';
+        document.getElementById('luz').textContent = luzOn ? 'ENCENDIDA' : 'APAGADA';
+        document.getElementById('box-fan').className = 'actuador ' + (fanOn ? 'activo' : '');
+        document.getElementById('box-luz').className = 'actuador ' + (luzOn ? 'activo' : '');
 
-        const elMov = document.getElementById('movimiento');
-        elMov.textContent = data.sensores.movimiento ? 'DETECTADO' : 'SIN MOVIMIENTO';
-        elMov.className = 'badge ' + (data.sensores.movimiento ? 'badge-on' : 'badge-off');
-
-        const elFan = document.getElementById('ventilador');
-        elFan.textContent = data.actuadores.ventilador ? 'ENCENDIDO' : 'APAGADO';
-        elFan.className = 'badge ' + (data.actuadores.ventilador ? 'badge-on' : 'badge-off');
-
-        const elLuz = document.getElementById('luz');
-        elLuz.textContent = data.actuadores.luz ? 'ENCENDIDA' : 'APAGADA';
-        elLuz.className = 'badge ' + (data.actuadores.luz ? 'badge-on' : 'badge-off');
-
-        if (!camposCargados) {
+        if (!formularioInicializado) {
           document.getElementById('temp_objetivo').value = data.parametros.temp_objetivo;
           document.getElementById('umbral_luz_puerta').value = data.parametros.umbral_luz_puerta;
           document.getElementById('tiempo_luz_seg').value = data.parametros.tiempo_luz_seg;
-          camposCargados = true;
+          formularioInicializado = true;
         }
-      } catch (e) {
-        console.error('Error al consultar API:', e);
+      } catch (err) {
+        badge.textContent = 'Sin conexión con ESP32';
+        badge.className = 'badge badge-err';
       }
     }
 
-    document.getElementById('formConfig').addEventListener('submit', async (e) => {
+    document.getElementById('form-config').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const msg = document.getElementById('mensaje-form');
       const payload = {
         temp_objetivo: parseFloat(document.getElementById('temp_objetivo').value),
         umbral_luz_puerta: parseInt(document.getElementById('umbral_luz_puerta').value, 10),
@@ -123,23 +117,24 @@
       };
 
       try {
-        const res = await fetch('/api/config', {
+        const resp = await fetch('/api/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        if (res.ok) {
-          document.getElementById('msg').textContent = 'Parámetros actualizados correctamente.';
-          camposCargados = false;
-          cargarEstado();
-        }
+        if (!resp.ok) throw new Error('Error al guardar');
+        msg.textContent = 'Parámetros actualizados en el ESP32.';
+        msg.style.color = '#15803d';
+        formularioInicializado = false;
+        await actualizarEstado();
       } catch (err) {
-        document.getElementById('msg').textContent = 'Error al enviar configuración.';
+        msg.textContent = 'No se pudo enviar la configuración.';
+        msg.style.color = '#b91c1c';
       }
     });
 
-    cargarEstado();
-    setInterval(cargarEstado, 1500);
+    actualizarEstado();
+    setInterval(actualizarEstado, 1500);
   </script>
 </body>
 </html>

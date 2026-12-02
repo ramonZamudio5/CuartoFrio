@@ -13,17 +13,16 @@
 #include <ArduinoJson.h>
 #include <NoDelay.h>
 #include <Wire.h>
-#include <LiquidCrystal_I2C.h>
+#include <LiquidCrystal_PCF8574.h>
 #include <DHT.h>
 #include <time.h>
 
 // ============================================================================
 // 1. CONFIGURACIÓN DE RED Y NTP
 // ============================================================================
-const char* SSID = "TU_RED_WIFI";
-const char* PASSWORD = "TU_PASSWORD_WIFI";
+const char* SSID = "INFINITUMAB9E";
+const char* PASSWORD = "4nhqqmZ8bM";
 
-// Zona horaria Sonora / Hermosillo (UTC -7, sin horario de verano)
 const long GMT_OFFSET_SEC = -7 * 3600;
 const int DAYLIGHT_OFFSET_SEC = 0;
 const char* NTP_SERVER = "pool.ntp.org";
@@ -31,15 +30,18 @@ const char* NTP_SERVER = "pool.ntp.org";
 // ============================================================================
 // 2. DEFINICIÓN DE PINES DE HARDWARE
 // ============================================================================
-#define PIN_DHT        4    // Sensor DHT22 (Temperatura)
+#define PIN_DHT        4    // Sensor DHT11 (Temperatura)
 #define PIN_LDR        34   // Fotocelda LDR (Puerta abierta/cerrada)
 #define PIN_PIR        27   // Sensor PIR HC-SR501 (Movimiento)
-#define PIN_FAN        26   // Base transistor NPN 2N2222 (Ventilador 5V)
-#define PIN_RELE_LUZ   25   // Módulo Relé 1 Canal (Luz interior)
+#define PIN_FAN        26   // Módulo HW-383 -> IN1 (Ventilador 5V)
+#define PIN_RELE_LUZ   25   // Módulo HW-383 -> IN2 (Luz interior)
 
-#define DHTTYPE DHT22
-#define RELE_ON  HIGH
-#define RELE_OFF LOW
+#define DHTTYPE   DHT11
+#define LCD_ADDR  0x27      // Cambia a 0x3F si tu pantalla usa esa dirección
+
+// Módulo relevador HW-383 (Active-LOW: enciende con LOW, apaga con HIGH)
+#define RELE_ON   LOW
+#define RELE_OFF  HIGH
 
 // ============================================================================
 // 3. ESTRUCTURAS DE DATOS (SOLO SE CONSERVA EL ÚLTIMO VALOR OBTENIDO)
@@ -60,20 +62,20 @@ struct EstadoActual {
   bool luzEncendida;        // Estado actuador luz
 };
 
-ParametrosSistema config = { 4.0, 2000, 15 };
-EstadoActual ultimoEstado = { "2026-01-01 00:00:00", 0.0, 0, false, false, false, false };
+ParametrosSistema config = { 4.0, 200, 15 };
+EstadoActual ultimoEstado = { "2026-12-01 00:00:00", 0.0, 0, false, false, false, false };
 
 // ============================================================================
 // 4. OBJETOS GLOBALES Y TEMPORIZADORES NoDelay
 // ============================================================================
 DHT dht(PIN_DHT, DHTTYPE);
-LiquidCrystal_I2C lcd(0x27, 16, 2);
+LiquidCrystal_PCF8574 lcd(LCD_ADDR);
 WebServer server(80);
 
 // Temporizadores no bloqueantes (biblioteca NoDelay)
 noDelay timerSensado(1000);      // Lectura de sensores y actualización LCD cada 1000 ms
 noDelay timerControlLuz(250);    // Evaluación del temporizador de luz cada 250 ms
-noDelay timerConexionWiFi(500);  // Verificación no bloqueante de conexión WiFi
+noDelay timerConexionWiFi(1000); // Verificación no bloqueante de conexión WiFi
 
 unsigned long instanteUltimoMovimiento = 0;
 bool wifiConectadoPrevio = false;
@@ -86,30 +88,29 @@ void obtenerFechaHoraActual(char* buffer, size_t len) {
   if (getLocalTime(&timeinfo, 10)) {
     strftime(buffer, len, "%Y-%m-%d %H:%M:%S", &timeinfo);
   } else {
-    // Respaldo válido en formato DATETIME si no hay acceso a servidor NTP
     unsigned long segTotales = millis() / 1000;
     unsigned int hh = (segTotales / 3600) % 24;
     unsigned int mm = (segTotales / 60) % 60;
     unsigned int ss = segTotales % 60;
-    snprintf(buffer, len, "2026-11-24 %02u:%02u:%02u", hh, mm, ss);
+    snprintf(buffer, len, "2026-12-01 %02u:%02u:%02u", hh, mm, ss);
   }
 }
 
 void actualizarPantallaLCD() {
-  // Fila 0: Temp y Puerta -> Ej: "T:23.5°C P:CER "
+  // Fila 0: Temp y Puerta -> Ej: "T:23.0°C P:CER  "
   lcd.setCursor(0, 0);
   lcd.print("T:");
   lcd.print(ultimoEstado.temperatura, 1);
   lcd.print((char)223);
   lcd.print("C P:");
-  lcd.print(ultimoEstado.puertaAbierta ? "ABR  " : "CER  ");
+  lcd.print(ultimoEstado.puertaAbierta ? "ABR   " : "CER   ");
 
-  // Fila 1: Actuadores -> Ej: "Fan:ON  Luz:OFF"
+  // Fila 1: Actuadores -> Ej: "Fan:ON  Luz:OFF "
   lcd.setCursor(0, 1);
   lcd.print("Fan:");
   lcd.print(ultimoEstado.ventiladorEncendido ? "ON  " : "OFF ");
   lcd.print("Luz:");
-  lcd.print(ultimoEstado.luzEncendida ? "ON " : "OFF");
+  lcd.print(ultimoEstado.luzEncendida ? "ON  " : "OFF ");
 }
 
 void ejecutarCicloSensado() {
@@ -120,23 +121,32 @@ void ejecutarCicloSensado() {
   ultimoEstado.lecturaLdr = analogRead(PIN_LDR);
   ultimoEstado.puertaAbierta = (ultimoEstado.lecturaLdr > config.umbralLuzPuerta);
 
-  // 3. Leer Temperatura (DHT22)
+  // 3. Leer Temperatura (DHT11)
   float tempLeida = dht.readTemperature();
   if (!isnan(tempLeida)) {
     ultimoEstado.temperatura = tempLeida;
   }
 
-  // 4. Lógica del Ventilador:
-  // Si la puerta está abierta se apaga para conservar frío; si está cerrada actúa por temperatura
+  // 4. Lógica del Ventilador (IN1 en GPIO 26):
+  // Puerta abierta -> apaga ventilador; puerta cerrada -> actúa por temperatura
   if (ultimoEstado.puertaAbierta) {
     ultimoEstado.ventiladorEncendido = false;
   } else {
     ultimoEstado.ventiladorEncendido = (ultimoEstado.temperatura > config.tempObjetivo);
   }
-  digitalWrite(PIN_FAN, ultimoEstado.ventiladorEncendido ? HIGH : LOW);
+  digitalWrite(PIN_FAN, ultimoEstado.ventiladorEncendido ? RELE_ON : RELE_OFF);
 
   // 5. Actualizar LCD local
   actualizarPantallaLCD();
+
+  // 6. Mostrar lecturas en Monitor Serial para depuración
+  Serial.print(ultimoEstado.fechaHora);
+  Serial.print(" | T: "); Serial.print(ultimoEstado.temperatura, 1);
+  Serial.print(" C | LDR: "); Serial.print(ultimoEstado.lecturaLdr);
+  Serial.print(" ("); Serial.print(ultimoEstado.puertaAbierta ? "ABR" : "CER");
+  Serial.print(") | PIR: "); Serial.print(ultimoEstado.movimiento ? "SI" : "NO");
+  Serial.print(" | Fan: "); Serial.print(ultimoEstado.ventiladorEncendido ? "ON" : "OFF");
+  Serial.print(" | Luz: "); Serial.println(ultimoEstado.luzEncendida ? "ON" : "OFF");
 }
 
 void evaluarControlLuzPIR() {
@@ -243,7 +253,6 @@ void manejarPostApiConfig() {
     }
   }
 
-  // Re-evaluar inmediatamente con los nuevos parámetros
   ejecutarCicloSensado();
   server.send(200, "application/json", construirJsonEstado());
 }
@@ -253,18 +262,24 @@ void manejarPostApiConfig() {
 // ============================================================================
 void setup() {
   Serial.begin(115200);
+  Serial.println("\n=== INICIANDO CUARTO FRIO ===");
 
-  pinMode(PIN_LDR, INPUT);
-  pinMode(PIN_PIR, INPUT);
+  // Fijar apagado antes de activar OUTPUT para evitar clic al encender
+  digitalWrite(PIN_FAN, RELE_OFF);
+  digitalWrite(PIN_RELE_LUZ, RELE_OFF);
   pinMode(PIN_FAN, OUTPUT);
   pinMode(PIN_RELE_LUZ, OUTPUT);
 
-  digitalWrite(PIN_FAN, LOW);
-  digitalWrite(PIN_RELE_LUZ, RELE_OFF);
+  pinMode(PIN_LDR, INPUT);
+  pinMode(PIN_PIR, INPUT);
+  pinMode(PIN_DHT, INPUT_PULLUP);
 
+  Wire.begin(21, 22);
   dht.begin();
-  lcd.init();
-  lcd.backlight();
+
+  lcd.begin(16, 2);
+  lcd.setBacklight(255);
+  lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("  CUARTO FRIO   ");
   lcd.setCursor(0, 1);
@@ -274,8 +289,11 @@ void setup() {
     Serial.println("Error al montar LittleFS");
   }
 
-  WiFi.mode(WIFI_STA);
+ WiFi.mode(WIFI_STA);
+  WiFi.disconnect(true, true);
   WiFi.begin(SSID, PASSWORD);
+  Serial.print("[WiFi] Buscando red: ");
+  Serial.println(SSID);
 
   // Registro de rutas Web (LittleFS) y API-REST
   server.on("/", HTTP_GET, manejarGetIndex);
@@ -292,16 +310,26 @@ void loop() {
   // 1. Atender peticiones HTTP (Página Web y API-REST) continuamente
   server.handleClient();
 
-  // 2. Supervisar conexión WiFi y sincronización NTP sin bloquear
+ // 2. Supervisar conexión WiFi y mostrar diagnóstico si falla
   if (timerConexionWiFi.update()) {
-    bool conectadoAhora = (WiFi.status() == WL_CONNECTED);
-    if (conectadoAhora && !wifiConectadoPrevio) {
+    int estadoWiFi = WiFi.status();
+    if (estadoWiFi == WL_CONNECTED && !wifiConectadoPrevio) {
       wifiConectadoPrevio = true;
       configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET_SEC, NTP_SERVER);
-      Serial.print("WiFi conectado. IP asignada: ");
+      Serial.print("\n[WiFi] Conectado! IP asignada: ");
       Serial.println(WiFi.localIP());
-    } else if (!conectadoAhora) {
+    } else if (estadoWiFi != WL_CONNECTED) {
       wifiConectadoPrevio = false;
+      Serial.print("[WiFi] NO CONECTADO -> ");
+      if (estadoWiFi == WL_NO_SSID_AVAIL) {
+        Serial.println("Red no encontrada (verifica que sea 2.4 GHz y el nombre exacto).");
+      } else if (estadoWiFi == WL_CONNECT_FAILED) {
+        Serial.println("Contrasena rechazada o seguridad WPA3 incompatible.");
+      } else {
+        Serial.print("Intentando asociar (codigo: ");
+        Serial.print(estadoWiFi);
+        Serial.println(")...");
+      }
     }
   }
 

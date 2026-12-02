@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS lecturas_sensores (
   temperatura DECIMAL(5,2) NOT NULL COMMENT 'Temperatura en grados Celsius (DHT22)',
   nivel_luz_ldr INT NOT NULL COMMENT 'Valor analógico de fotocelda (0-4095)',
   puerta_abierta TINYINT(1) NOT NULL COMMENT '1 = Abierta, 0 = Cerrada',
-  movimiento_detectado TINYINT(1) NOT NULL COMMENT '1 = Movimiento PIR, 0 = Sin movimiento',
+  movimiento_detectado tinyINT(1) NOT NULL COMMENT '1 = Movimiento PIR, 0 = Sin movimiento',
   estado_ventilador TINYINT(1) NOT NULL COMMENT '1 = Encendido, 0 = Apagado',
   estado_luz TINYINT(1) NOT NULL COMMENT '1 = Encendida, 0 = Apagada',
   temp_objetivo_vigente DECIMAL(5,2) NOT NULL COMMENT 'Parámetro temp_objetivo al momento de la lectura',
